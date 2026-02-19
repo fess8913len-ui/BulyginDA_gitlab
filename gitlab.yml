@@ -1,0 +1,154 @@
+---
+- name: Setup GitLab server on CentOS
+  hosts: gitlab
+  become: yes
+  vars:
+    gitlab_external_url: "http://{{ ansible_host }}"
+    docker_compose_version: "2.24.0"
+
+  tasks:
+    - name: Add Docker repository
+      command: yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+      args:
+        creates: /etc/yum.repos.d/docker-ce.repo
+
+    - name: Install Docker Engine
+      yum:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+
+    - name: Start and enable Docker
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+
+    - name: Add user to docker group
+      user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: yes
+
+
+    - name: Install required system packages
+      yum:
+        name:
+          - curl
+          - wget
+          - policycoreutils-python-utils  # для SELinux
+          - openssh-server
+          - ca-certificates
+          - tzdata
+          - perl
+          - yum-utils
+          - device-mapper-persistent-data
+          - lvm2
+        state: present
+    - name: Set vm.max_map_count for SonarQube
+      sysctl:
+        name: vm.max_map_count
+        value: '262144'
+        state: present
+        reload: yes
+
+    # 5. Установка GitLab
+    - name: Install GitLab repository script
+      get_url:
+        url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.rpm.sh
+        dest: /tmp/gitlab_install.sh
+        mode: '0755'
+
+    - name: Run GitLab repository script
+      command: /tmp/gitlab_install.sh
+      args:
+        creates: /etc/yum.repos.d/gitlab_gitlab-ee.repo
+
+    - name: Install GitLab EE
+      yum:
+        name: gitlab-ce
+        state: present
+      environment:
+        EXTERNAL_URL: "{{ gitlab_external_url }}"
+
+    - name: Reconfigure GitLab
+      command: gitlab-ctl reconfigure
+      when: false  # Замените на true при первом запуске
+
+
+    - name: Reset connection to apply group changes
+      meta: reset_connection
+
+    - name: Wait for Docker to be ready
+      command: docker version
+      register: docker_version
+      retries: 5
+      delay: 5
+      until: docker_version.rc == 0
+      changed_when: false
+
+    - name: Pull Docker images (direct docker pull)
+      shell: "docker pull {{ item }}"
+      loop:
+        - gitlab/gitlab-runner:latest
+        - sonarsource/sonar-scanner-cli:latest
+        - golang:1.17
+        - docker:latest
+      become: yes
+      become_user: root
+      register: pull_result
+      changed_when: 
+        - pull_result.rc == 0
+        - "'Downloaded' in pull_result.stdout or 'Pulled' in pull_result.stdout or pull_result.stdout_lines | length > 1"
+
+
+    # 7. Добавление записей в /etc/hosts
+    - name: Add entries to /etc/hosts
+      lineinfile:
+        path: /etc/hosts
+        line: "{{ item }}"
+        state: present
+      loop:
+        - "{{ ansible_default_ipv4.address }} gitlab.localdomain gitlab"
+
+    # 8. Получение пароля root для GitLab
+    - name: Check if initial root password file exists
+      stat:
+        path: /etc/gitlab/initial_root_password
+      register: gitlab_password_file
+
+    - name: Get GitLab initial root password
+      command: cat /etc/gitlab/initial_root_password
+      register: gitlab_password
+      when: gitlab_password_file.stat.exists
+      changed_when: false
+
+    - name: Display GitLab root password
+      debug:
+        msg: 
+          - "======================================================"
+          - "GitLab установлен и готов к работе!"
+          - "Веб-интерфейс: http://{{ ansible_default_ipv4.address }}"
+          - "Логин: root"
+          - "Пароль: {{ gitlab_password.stdout_lines[1] | default('Пароль не найден в файле') }}"
+          - ""
+          - "Если пароль не отображается, выполните на сервере:"
+          - "sudo cat /etc/gitlab/initial_root_password"
+          - "======================================================"
+      when: gitlab_password_file.stat.exists
+
+    - name: Warning if password file not found
+      debug:
+        msg:
+          - "======================================================"
+          - "ВНИМАНИЕ: Файл с паролем root не найден!"
+          - "Возможно, GitLab ещё не завершил настройку."
+          - "Проверьте позже командой:"
+          - "sudo cat /etc/gitlab/initial_root_password"
+          - "======================================================"
+      when: not gitlab_password_file.stat.exists
+

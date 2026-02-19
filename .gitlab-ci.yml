@@ -1,0 +1,25 @@
+stages:
+  - test
+  - deploy
+
+before_script:
+  - echo "Starting pipeline"
+
+test-job:
+  stage: test
+  image: alpine:latest
+  script:
+    - echo "Running tests..."
+    - echo "Tests passed!"
+  tags:
+    - docker-runner
+
+deploy-job:
+  stage: deploy
+  image: alpine:latest
+  script:
+    - echo "Deploying..."
+  only:
+    - main
+  tags:
+    - docker-runner

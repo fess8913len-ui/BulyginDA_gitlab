@@ -1,0 +1,8 @@
+{
+  "id": "",
+  "service_account_id": "",
+  "created_at": "",
+  "key_algorithm": "",
+  "public_key": "-----BEGIN PUBLIC KEY-----\-----END PUBLIC KEY-----\n",
+  "private_key": "PLEASE DO NOT REMOVE THIS LINE! Yandex.Cloud SA Key ID <>\n-----BEGIN PRIVATE KEY----------END PRIVATE KEY-----\n"
+}
